@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:59:13 +0000
+Subject: [PATCH] Do not rename a query to the name of another open query
+
+---
+ server/plugins/irc-events/nick.ts   |  7 ++++
+ test/plugins/irc-events/nickTest.ts | 54 +++++++++++++++++++++++++++++
+ 2 files changed, 61 insertions(+)
+ create mode 100644 test/plugins/irc-events/nickTest.ts
+
+diff --git a/server/plugins/irc-events/nick.ts b/server/plugins/irc-events/nick.ts
+index 1eaeae0..c8d69c2 100644
+--- a/server/plugins/irc-events/nick.ts
++++ b/server/plugins/irc-events/nick.ts
+@@ -35,6 +35,13 @@ export default <IrcEventHandler>function (irc, network) {
+ 					chan.type === ChanType.QUERY &&
+ 					chan.name.toLowerCase() === data.nick.toLowerCase()
+ 				) {
++					const other = network.getChannel(data.new_nick);
++
++					// Two windows of one name would leave one that gets no messages
++					if (other && other !== chan) {
++						return;
++					}
++
+ 					network.renameMonitor(chan.name, data.new_nick);
+ 					chan.name = data.new_nick;
+ 
+diff --git a/test/plugins/irc-events/nickTest.ts b/test/plugins/irc-events/nickTest.ts
+new file mode 100644
+index 0000000..111953b
+--- /dev/null
++++ b/test/plugins/irc-events/nickTest.ts
+@@ -0,0 +1,54 @@
++import {expect} from "chai";
++import {EventEmitter} from "events";
++
++import nick from "../../../server/plugins/irc-events/nick";
++import Chan from "../../../server/models/chan";
++import {ChanType} from "../../../shared/types/chan";
++import util from "../../util";
++
++function setup(...queries: string[]) {
++	const irc = new EventEmitter() as any;
++	irc.user = {nick: "me"};
++
++	const network = util.createNetwork() as any;
++	network.renameMonitor = () => undefined;
++
++	const client = util.createClient() as any;
++	client.attachedClients = {};
++	client.idMsg = 1;
++	client.messageStorage = [];
++	client.save = () => undefined;
++
++	queries.forEach((name, i) => {
++		const chan = new Chan({name, type: ChanType.QUERY});
++		chan.id = 100 + i;
++		network.channels.push(chan);
++	});
++
++	nick.call(client, irc, network);
++
++	const names = () =>
++		(network.channels as Chan[]).filter((c) => c.type === ChanType.QUERY).map((c) => c.name);
++
++	return {irc, names};
++}
++
++describe("nick change with an open query", function () {
++	it("renames the query", function () {
++		const {irc, names} = setup("alice");
++		irc.emit("nick", {nick: "alice", new_nick: "bob"});
++		expect(names()).to.deep.equal(["bob"]);
++	});
++
++	it("renames a query when only the case changes", function () {
++		const {irc, names} = setup("alice");
++		irc.emit("nick", {nick: "alice", new_nick: "Alice"});
++		expect(names()).to.deep.equal(["Alice"]);
++	});
++
++	it("keeps the name when a query with the new nick is open", function () {
++		const {irc, names} = setup("alice_", "Alice");
++		irc.emit("nick", {nick: "alice_", new_nick: "alice"});
++		expect(names()).to.deep.equal(["alice_", "Alice"]);
++	});
++});

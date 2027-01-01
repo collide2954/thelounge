@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:59:13 +0000
+Subject: [PATCH 5/6] Run a command on a later line instead of sending it as
+ text
+
+---
+ server/client.ts                  |  6 ++++-
+ test/client/multilineInputTest.ts | 37 +++++++++++++++++++++++++++++++
+ 2 files changed, 42 insertions(+), 1 deletion(-)
+ create mode 100644 test/client/multilineInputTest.ts
+
+diff --git a/server/client.ts b/server/client.ts
+index c0dc02e..bcb8f09 100644
+--- a/server/client.ts
++++ b/server/client.ts
+@@ -459,7 +459,11 @@ class Client {
+ 
+ 		// Networks supporting draft/multiline take the whole message as a single
+ 		// batch, everything else has to be sent one line at a time.
+-		if (isMessage && text.includes("\n")) {
++		// A command on a later line must run as one, so such input is split too.
++		// A path such as /usr/bin is not a command.
++		const hasCommand = /\n\/[a-z0-9_-]+(?=\s|$)/i.test(text);
++
++		if (isMessage && !hasCommand && text.includes("\n")) {
+ 			const target = client.find(data.target);
+ 
+ 			if (target && target.network.irc?.network.cap.isEnabled("draft/multiline")) {
+diff --git a/test/client/multilineInputTest.ts b/test/client/multilineInputTest.ts
+new file mode 100644
+index 0000000..d7556e0
+--- /dev/null
++++ b/test/client/multilineInputTest.ts
+@@ -0,0 +1,37 @@
++import {expect} from "chai";
++
++import Client from "../../server/client";
++
++// The lines that reach inputLine, on a network with or without draft/multiline
++function sent(text: string, multiline = true) {
++	const lines: string[] = [];
++	const client = {
++		find: () => ({network: {irc: {network: {cap: {isEnabled: () => multiline}}}}}),
++		inputLine: (data: {text: string}) => lines.push(data.text),
++	};
++
++	Client.prototype.input.call(client as any, {text, target: 1});
++
++	return lines;
++}
++
++describe("input with several lines", function () {
++	it("keeps a plain message whole for draft/multiline", function () {
++		expect(sent("one\ntwo /three\n//four")).to.deep.equal(["one\ntwo /three\n//four"]);
++	});
++
++	it("does not send a command on a later line as text", function () {
++		expect(sent("hello\n/msg NickServ identify secret")).to.deep.equal([
++			"hello",
++			"/msg NickServ identify secret",
++		]);
++	});
++
++	it("keeps a path on a later line as text", function () {
++		expect(sent("the file\n/usr/bin/env")).to.deep.equal(["the file\n/usr/bin/env"]);
++	});
++
++	it("still splits without draft/multiline", function () {
++		expect(sent("one\ntwo", false)).to.deep.equal(["one", "two"]);
++	});
++});

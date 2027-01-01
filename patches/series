@@ -2,3 +2,5 @@
 0002-message-only-honour-channel-context-from-channel-mem.patch
 0003-fix-message-drop-replayed-messages-the-channel-alrea.patch
 0004-Build-irc-framework-from-vendor-irc-framework.patch
+0005-Run-a-command-on-a-later-line-instead-of-sending-it-.patch
+0006-Do-not-rename-a-query-to-the-name-of-another-open-qu.patch
