@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:07:51 +0000
+Subject: [PATCH 8/8] Mark a mention without a colored left border
+
+---
+ client/css/style.css            | 10 ----------
+ test/client/mentionStyleTest.ts | 13 +++++++++++++
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+ create mode 100644 test/client/mentionStyleTest.ts
+
+diff --git a/client/css/style.css b/client/css/style.css
+index 2b7c970..60c9ed8 100644
+--- a/client/css/style.css
++++ b/client/css/style.css
+@@ -1648,11 +1648,9 @@ textarea.input {
+ 
+ #chat .chat-view[data-type="channel"] .msg.highlight {
+ 	background-color: var(--highlight-bg-color);
+-	border-left: 5px solid var(--highlight-border-color);
+ }
+ 
+ #chat .chat-view[data-type="channel"] .msg.highlight .time {
+-	padding-left: 19px;
+ 	color: #696969;
+ }
+ 
+@@ -2945,14 +2943,6 @@ part/quit messages where we don't load previews (adds a blank line otherwise) */
+ 		white-space: pre;
+ 	}
+ 
+-	#chat .chat-view[data-type="channel"] .msg.highlight {
+-		padding-left: 5px;
+-	}
+-
+-	#chat .chat-view[data-type="channel"] .msg.highlight .time {
+-		padding-left: 0;
+-	}
+-
+ 	#chat .condensed-summary .time,
+ 	#chat .condensed-summary .from {
+ 		display: none;
+diff --git a/test/client/mentionStyleTest.ts b/test/client/mentionStyleTest.ts
+new file mode 100644
+index 0000000..f711ef4
+--- /dev/null
++++ b/test/client/mentionStyleTest.ts
+@@ -0,0 +1,13 @@
++import {expect} from "chai";
++import fs from "fs";
++import path from "path";
++
++function read(file: string) {
++	return fs.readFileSync(path.join(__dirname, "../../client", file), "utf8");
++}
++
++describe("highlighted message", function () {
++	it("has no colored left border", function () {
++		expect(read("css/style.css")).to.not.match(/border-left[^;]*--highlight-border-color/);
++	});
++});

@@ -4,3 +4,5 @@
 0004-Build-irc-framework-from-vendor-irc-framework.patch
 0005-Run-a-command-on-a-later-line-instead-of-sending-it-.patch
 0006-Do-not-rename-a-query-to-the-name-of-another-open-qu.patch
+0007-Keep-the-settings-menu-clear-of-the-first-card-on-ph.patch
+0008-Mark-a-mention-without-a-colored-left-border.patch

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:07:51 +0000
+Subject: [PATCH 7/8] Keep the settings menu clear of the first card on phones
+
+---
+ client/components/Settings/Navigation.vue |  2 ++
+ test/client/settingsMenuStyleTest.ts      | 15 +++++++++++++++
+ 2 files changed, 17 insertions(+)
+ create mode 100644 test/client/settingsMenuStyleTest.ts
+
+diff --git a/client/components/Settings/Navigation.vue b/client/components/Settings/Navigation.vue
+index dd772a5..b32faef 100644
+--- a/client/components/Settings/Navigation.vue
++++ b/client/components/Settings/Navigation.vue
+@@ -104,6 +104,8 @@
+ 	.settings-menu {
+ 		/* the dropdown below is absolutely positioned against this */
+ 		position: relative;
++		/* the offset of the fixed sidebar would push the menu over the first card */
++		top: auto;
+ 		width: min(480px, 100%);
+ 		align-self: center;
+ 		margin: 0 auto 12px;
+diff --git a/test/client/settingsMenuStyleTest.ts b/test/client/settingsMenuStyleTest.ts
+new file mode 100644
+index 0000000..59e3cba
+--- /dev/null
++++ b/test/client/settingsMenuStyleTest.ts
+@@ -0,0 +1,15 @@
++import {expect} from "chai";
++import fs from "fs";
++import path from "path";
++
++function read(file: string) {
++	return fs.readFileSync(path.join(__dirname, "../../client", file), "utf8");
++}
++
++describe("settings menu on a narrow screen", function () {
++	it("is not offset when it is a dropdown", function () {
++		const dropdown = read("components/Settings/Navigation.vue").split("@media")[1];
++
++		expect(dropdown).to.match(/\.settings-menu \{[^}]*\btop: auto;/);
++	});
++});
