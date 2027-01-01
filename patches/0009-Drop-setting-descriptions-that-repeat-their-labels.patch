@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:11:53 +0000
+Subject: [PATCH] Drop setting descriptions that repeat their labels
+
+---
+ client/components/Settings/Appearance.vue    |  3 ---
+ client/components/Settings/General.vue       |  1 -
+ client/components/Settings/Notifications.vue |  1 -
+ test/client/settingsTextTest.ts              | 25 ++++++++++++++++++++
+ 4 files changed, 25 insertions(+), 5 deletions(-)
+ create mode 100644 test/client/settingsTextTest.ts
+
+diff --git a/client/components/Settings/Appearance.vue b/client/components/Settings/Appearance.vue
+index b65b207..49de313 100644
+--- a/client/components/Settings/Appearance.vue
++++ b/client/components/Settings/Appearance.vue
+@@ -28,13 +28,11 @@
+ 			<SettingToggle
+ 				name="showSeconds"
+ 				label="Include seconds in timestamps"
+-				description="Show seconds alongside hours and minutes in message timestamps"
+ 				:checked="store.state.settings.showSeconds"
+ 			/>
+ 			<SettingToggle
+ 				name="use12hClock"
+ 				label="Use 12-hour clock"
+-				description="Display timestamps in 12-hour format instead of 24-hour"
+ 				:checked="store.state.settings.use12hClock"
+ 			/>
+ 		</SettingCard>
+@@ -93,7 +91,6 @@
+ 			<SettingToggle
+ 				name="coloredNicks"
+ 				label="Colored nicknames"
+-				description="Assign a unique color to each nickname in chat"
+ 				:checked="store.state.settings.coloredNicks"
+ 			/>
+ 			<SettingToggle
+diff --git a/client/components/Settings/General.vue b/client/components/Settings/General.vue
+index 9938da4..85dbb65 100644
+--- a/client/components/Settings/General.vue
++++ b/client/components/Settings/General.vue
+@@ -33,7 +33,6 @@
+ 			<SettingToggle
+ 				name="syncSettings"
+ 				label="Sync settings across devices"
+-				description="Keep your preferences in sync with other browsers and devices"
+ 				:checked="store.state.settings.syncSettings"
+ 			/>
+ 			<template v-if="!store.state.settings.syncSettings">
+diff --git a/client/components/Settings/Notifications.vue b/client/components/Settings/Notifications.vue
+index bed2813..0c48f5e 100644
+--- a/client/components/Settings/Notifications.vue
++++ b/client/components/Settings/Notifications.vue
+@@ -84,7 +84,6 @@
+ 			<SettingToggle
+ 				name="notifyAllMessages"
+ 				label="Notify on all messages"
+-				description="Send a notification for every message, not just mentions"
+ 				:checked="store.state.settings.notifyAllMessages"
+ 			/>
+ 		</SettingCard>
+diff --git a/test/client/settingsTextTest.ts b/test/client/settingsTextTest.ts
+new file mode 100644
+index 0000000..55ad1c6
+--- /dev/null
++++ b/test/client/settingsTextTest.ts
+@@ -0,0 +1,25 @@
++import {expect} from "chai";
++import fs from "fs";
++import path from "path";
++
++const directory = path.join(__dirname, "../../client/components/Settings");
++
++describe("settings text", function () {
++	it("has no description that only repeats its label", function () {
++		const text = fs
++			.readdirSync(directory)
++			.map((file) => fs.readFileSync(path.join(directory, file), "utf8"))
++			.join("");
++
++		for (const label of [
++			"Include seconds in timestamps",
++			"Use 12-hour clock",
++			"Colored nicknames",
++			"Sync settings across devices",
++			"Notify on all messages",
++		]) {
++			expect(text).to.include(`label="${label}"`);
++			expect(text).to.not.match(new RegExp(`label="${label}"\\s+description=`));
++		}
++	});
++});
