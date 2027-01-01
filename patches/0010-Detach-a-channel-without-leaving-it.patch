@@ -1,0 +1,557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 18:18:10 +0000
+Subject: [PATCH] Detach a channel without leaving it
+
+---
+ client/components/DetachedChannels.vue    | 69 ++++++++++++++++++++
+ client/components/NetworkList.vue         |  7 +++
+ client/components/Windows/Help.vue        | 22 +++++++
+ client/js/commands/join.ts                |  4 ++
+ client/js/helpers/contextMenu.ts          | 14 +++++
+ client/js/helpers/isChannelCollapsed.ts   |  7 +++
+ client/js/socket-events/detach_changed.ts | 17 +++++
+ client/js/socket-events/index.ts          |  1 +
+ client/js/socket-events/msg.ts            |  2 +-
+ server/client.ts                          |  1 +
+ server/models/chan.ts                     | 20 ++++++
+ server/models/network.ts                  |  4 ++
+ server/plugins/inputs/detach.ts           | 38 +++++++++++
+ server/plugins/inputs/index.ts            |  1 +
+ shared/types/chan.ts                      |  1 +
+ shared/types/socket-events.d.ts           |  2 +
+ test/models/chan.ts                       |  1 +
+ test/plugins/inputs/detachTest.ts         | 77 +++++++++++++++++++++++
+ 18 files changed, 287 insertions(+), 1 deletion(-)
+ create mode 100644 client/components/DetachedChannels.vue
+ create mode 100644 client/js/socket-events/detach_changed.ts
+ create mode 100644 server/plugins/inputs/detach.ts
+ create mode 100644 test/plugins/inputs/detachTest.ts
+
+diff --git a/client/components/DetachedChannels.vue b/client/components/DetachedChannels.vue
+new file mode 100644
+index 0000000..bf841f9
+--- /dev/null
++++ b/client/components/DetachedChannels.vue
+@@ -0,0 +1,69 @@
++<template>
++	<div v-if="detached.length" class="detached-channels">
++		<button type="button" class="detached-toggle" :aria-expanded="open" @click="open = !open">
++			Detached ({{ detached.length }})
++		</button>
++		<template v-if="open">
++			<button
++				v-for="channel in detached"
++				:key="channel.id"
++				type="button"
++				class="detached-channel"
++				:data-name="channel.name"
++				:title="`Attach ${channel.name}`"
++				@click="attach(channel)"
++			>
++				{{ channel.name }}
++			</button>
++		</template>
++	</div>
++</template>
++
++<style>
++.detached-channels button {
++	display: block;
++	width: 100%;
++	padding: 6px 14px 6px 38px;
++	overflow: hidden;
++	text-align: left;
++	text-overflow: ellipsis;
++	white-space: nowrap;
++	color: rgba(255, 255, 255, 0.5);
++}
++
++.detached-channels .detached-toggle {
++	padding-left: 14px;
++	font-size: 12px;
++}
++
++.detached-channels button:hover {
++	color: #fff;
++	background: rgba(48, 62, 74, 0.5);
++}
++</style>
++
++<script lang="ts">
++import {computed, defineComponent, PropType, ref} from "vue";
++
++import socket from "../js/socket";
++import {switchToChannel} from "../js/router";
++import {ClientChan, ClientNetwork} from "../js/types";
++
++export default defineComponent({
++	name: "DetachedChannels",
++	props: {
++		network: {type: Object as PropType<ClientNetwork>, required: true},
++	},
++	setup(props) {
++		const open = ref(false);
++		const detached = computed(() => props.network.channels.filter((chan) => chan.detached));
++
++		const attach = (channel: ClientChan) => {
++			socket.emit("input", {target: channel.id, text: "/attach"});
++			switchToChannel(channel);
++		};
++
++		return {open, detached, attach};
++	},
++});
++</script>
+diff --git a/client/components/NetworkList.vue b/client/components/NetworkList.vue
+index c649d0e..e26b0af 100644
+--- a/client/components/NetworkList.vue
++++ b/client/components/NetworkList.vue
+@@ -137,6 +137,7 @@
+ 							/>
+ 						</template>
+ 					</Draggable>
++					<DetachedChannels v-if="!network.isCollapsed" :network="network" />
+ 				</div>
+ 			</template>
+ 		</Draggable>
+@@ -212,6 +213,7 @@ import Draggable from "./Draggable.vue";
+ import {filter as fuzzyFilter} from "fuzzy";
+ import NetworkLobby from "./NetworkLobby.vue";
+ import Channel from "./Channel.vue";
++import DetachedChannels from "./DetachedChannels.vue";
+ import JoinChannel from "./JoinChannel.vue";
+ 
+ import socket from "../js/socket";
+@@ -230,6 +232,7 @@ export default defineComponent({
+ 		JoinChannel,
+ 		NetworkLobby,
+ 		Channel,
++		DetachedChannels,
+ 		Draggable,
+ 	},
+ 	setup() {
+@@ -477,6 +480,10 @@ export default defineComponent({
+ 			}
+ 
+ 			if (activeSearchItem.value) {
++				if (activeSearchItem.value.detached) {
++					socket.emit("input", {text: "/attach", target: activeSearchItem.value.id});
++				}
++
+ 				switchToChannel(activeSearchItem.value);
+ 				deactivateSearch();
+ 				scrollToActive();
+diff --git a/client/components/Windows/Help.vue b/client/components/Windows/Help.vue
+index e10adf4..7700a7a 100644
+--- a/client/components/Windows/Help.vue
++++ b/client/components/Windows/Help.vue
+@@ -431,6 +431,15 @@
+ 
+ 			<h2>Commands</h2>
+ 
++			<div class="help-item">
++				<div class="subject">
++					<code>/attach [...channel]</code>
++				</div>
++				<div class="description">
++					<p>Bring back a detached channel. See <code>/detach</code>.</p>
++				</div>
++			</div>
++
+ 			<div class="help-item">
+ 				<div class="subject">
+ 					<code>/away [message]</code>
+@@ -537,6 +546,19 @@
+ 				</div>
+ 			</div>
+ 
++			<div class="help-item">
++				<div class="subject">
++					<code>/detach [...channel]</code>
++				</div>
++				<div class="description">
++					<p>
++						Fold a channel away without leaving it. Messages are still logged. A mention
++						brings it back, and so does <code>/attach</code>. Not specifying any channel
++						detaches the current one.
++					</p>
++				</div>
++			</div>
++
+ 			<div class="help-item">
+ 				<div class="subject">
+ 					<code>/disconnect [message]</code>
+diff --git a/client/js/commands/join.ts b/client/js/commands/join.ts
+index a66a929..cd05ea8 100644
+--- a/client/js/commands/join.ts
++++ b/client/js/commands/join.ts
+@@ -24,6 +24,10 @@ export function input(args: string[]): boolean {
+ 			const chan = store.getters.findChannelOnCurrentNetwork(channels);
+ 
+ 			if (chan) {
++				if (chan.detached) {
++					socket.emit("input", {text: "/attach", target: chan.id});
++				}
++
+ 				switchToChannel(chan);
+ 			} else {
+ 				if (store.state.activeChannel) {
+diff --git a/client/js/helpers/contextMenu.ts b/client/js/helpers/contextMenu.ts
+index c21b991..42f151a 100644
+--- a/client/js/helpers/contextMenu.ts
++++ b/client/js/helpers/contextMenu.ts
+@@ -226,6 +226,20 @@ export function generateChannelContextMenu(
+ 		});
+ 	}
+ 
++	if (channel.type === ChanType.CHANNEL) {
++		items.push({
++			label: channel.detached ? "Attach channel" : "Detach channel",
++			type: "item",
++			class: "detach",
++			action() {
++				socket.emit("input", {
++					target: channel.id,
++					text: channel.detached ? "/attach" : "/detach",
++				});
++			},
++		});
++	}
++
+ 	// Add close menu item
+ 	items.push({
+ 		label: closeMap[channel.type],
+diff --git a/client/js/helpers/isChannelCollapsed.ts b/client/js/helpers/isChannelCollapsed.ts
+index 59e0b63..fe6ce4d 100644
+--- a/client/js/helpers/isChannelCollapsed.ts
++++ b/client/js/helpers/isChannelCollapsed.ts
+@@ -1,6 +1,13 @@
+ import {store} from "../store";
+ 
+ export default (network, channel) => {
++	const active = store.state.activeChannel && channel === store.state.activeChannel.channel;
++
++	// A detached channel has its place in the fold below the list
++	if (channel.detached && !active) {
++		return true;
++	}
++
+ 	if (!network.isCollapsed || channel.highlight || channel.type === "lobby") {
+ 		return false;
+ 	}
+diff --git a/client/js/socket-events/detach_changed.ts b/client/js/socket-events/detach_changed.ts
+new file mode 100644
+index 0000000..34d2ccb
+--- /dev/null
++++ b/client/js/socket-events/detach_changed.ts
+@@ -0,0 +1,17 @@
++import socket from "../socket";
++import {store} from "../store";
++import {switchToChannel} from "../router";
++
++socket.on("detach:changed", ({target, status}) => {
++	const netChan = store.getters.findChannel(target);
++
++	if (!netChan) {
++		return;
++	}
++
++	netChan.channel.detached = status;
++
++	if (status && store.state.activeChannel?.channel === netChan.channel) {
++		switchToChannel(netChan.network.channels[0]);
++	}
++});
+diff --git a/client/js/socket-events/index.ts b/client/js/socket-events/index.ts
+index 51e3b46..c0463d1 100644
+--- a/client/js/socket-events/index.ts
++++ b/client/js/socket-events/index.ts
+@@ -25,4 +25,5 @@ import "./history_clear";
+ import "./mentions";
+ import "./search";
+ import "./mute_changed";
++import "./detach_changed";
+ import "./typing";
+diff --git a/client/js/socket-events/msg.ts b/client/js/socket-events/msg.ts
+index 98d0693..03cc1b1 100644
+--- a/client/js/socket-events/msg.ts
++++ b/client/js/socket-events/msg.ts
+@@ -110,7 +110,7 @@ function notifyMessage(
+ 	activeChannel: NetChan | undefined,
+ 	msg: ClientMessage
+ ) {
+-	if (channel.muted) {
++	if (channel.muted || channel.detached) {
+ 		return;
+ 	}
+ 
+diff --git a/server/client.ts b/server/client.ts
+index bcb8f09..d8d46f9 100644
+--- a/server/client.ts
++++ b/server/client.ts
+@@ -280,6 +280,7 @@ class Client {
+ 						key: chan.key || "",
+ 						type: type,
+ 						muted: chan.muted,
++						detached: chan.detached,
+ 					})
+ 				);
+ 			});
+diff --git a/server/models/chan.ts b/server/models/chan.ts
+index 903ed96..0929228 100644
+--- a/server/models/chan.ts
++++ b/server/models/chan.ts
+@@ -15,6 +15,7 @@ export type ChanConfig = {
+ 	name: string;
+ 	key?: string;
+ 	muted?: boolean;
++	detached?: boolean;
+ 	type?: string;
+ };
+ 
+@@ -30,6 +31,8 @@ class Chan {
+ 	highlight!: number;
+ 	users!: Map<string, User>;
+ 	muted!: boolean;
++	// Still joined and logged, but folded away in the channel list
++	detached!: boolean;
+ 	type!: ChanType;
+ 	state!: ChanState;
+ 
+@@ -54,6 +57,7 @@ class Chan {
+ 			highlight: 0,
+ 			users: new Map(),
+ 			muted: false,
++			detached: false,
+ 			userAway: null,
+ 		});
+ 
+@@ -70,6 +74,12 @@ class Chan {
+ 		const chanId = this.id;
+ 		msg.id = client.idMsg++;
+ 
++		// A mention brings a detached channel back, before clients see the message
++		if (this.detached && msg.highlight && !msg.self && !this.muted) {
++			this.setDetached(client, false);
++			client.save();
++		}
++
+ 		// If this channel is open in any of the clients, do not increase unread counter
+ 		const isOpen = _.find(client.attachedClients, {openChannel: chanId}) !== undefined;
+ 
+@@ -220,6 +230,7 @@ class Chan {
+ 			unread: this.unread,
+ 			highlight: this.highlight,
+ 			muted: this.muted,
++			detached: this.detached,
+ 			type: this.type,
+ 			state: this.state,
+ 
+@@ -341,6 +352,15 @@ class Chan {
+ 		return this.type === ChanType.CHANNEL || this.type === ChanType.QUERY;
+ 	}
+ 
++	setDetached(client: Client, detached: boolean) {
++		if (this.detached === detached) {
++			return;
++		}
++
++		this.detached = detached;
++		client.emit("detach:changed", {target: this.id, status: detached});
++	}
++
+ 	setMuteStatus(muted: boolean) {
+ 		this.muted = !!muted;
+ 	}
+diff --git a/server/models/network.ts b/server/models/network.ts
+index dea80f0..69bd3d2 100644
+--- a/server/models/network.ts
++++ b/server/models/network.ts
+@@ -671,6 +671,10 @@ class Network {
+ 					keys.push("type");
+ 				}
+ 
++				if (chan.detached) {
++					keys.push("detached");
++				}
++
+ 				return _.pick(chan, keys);
+ 				// Override the type because we're omitting ID
+ 			}) as Channel[];
+diff --git a/server/plugins/inputs/detach.ts b/server/plugins/inputs/detach.ts
+new file mode 100644
+index 0000000..44c077c
+--- /dev/null
++++ b/server/plugins/inputs/detach.ts
+@@ -0,0 +1,38 @@
++import {PluginInputHandler} from "./index";
++
++import Msg from "../../models/msg";
++import {MessageType} from "../../../shared/types/msg";
++import {ChanType} from "../../../shared/types/chan";
++
++const commands = ["detach", "attach"];
++const allowDisconnected = true;
++
++const input: PluginInputHandler = function (network, chan, cmd, args) {
++	const names = args.filter((arg) => arg.length > 0);
++	const targets = names.length > 0 ? names.map((name) => network.getChannel(name)) : [chan];
++
++	for (const target of targets) {
++		if (target?.type !== ChanType.CHANNEL) {
++			chan.pushMessage(
++				this,
++				new Msg({
++					type: MessageType.ERROR,
++					text: `Only an open channel can be ${cmd}ed.`,
++				})
++			);
++			return;
++		}
++	}
++
++	for (const target of targets) {
++		target!.setDetached(this, cmd === "detach");
++	}
++
++	this.save();
++};
++
++export default {
++	commands,
++	input,
++	allowDisconnected,
++};
+diff --git a/server/plugins/inputs/index.ts b/server/plugins/inputs/index.ts
+index 774cfe7..0beb26a 100644
+--- a/server/plugins/inputs/index.ts
++++ b/server/plugins/inputs/index.ts
+@@ -81,6 +81,7 @@ const builtInInputs = [
+ 	"topic",
+ 	"whois",
+ 	"mute",
++	"detach",
+ ];
+ 
+ for (const input of builtInInputs) {
+diff --git a/shared/types/chan.ts b/shared/types/chan.ts
+index 281d0b1..db7aa6f 100644
+--- a/shared/types/chan.ts
++++ b/shared/types/chan.ts
+@@ -32,6 +32,7 @@ export type SharedChan = {
+ 	unread: number;
+ 	highlight: number;
+ 	muted: boolean;
++	detached: boolean;
+ 	type: ChanType;
+ 	state: ChanState;
+ 
+diff --git a/shared/types/socket-events.d.ts b/shared/types/socket-events.d.ts
+index da892b3..1d27703 100644
+--- a/shared/types/socket-events.d.ts
++++ b/shared/types/socket-events.d.ts
+@@ -53,6 +53,8 @@ interface ServerToClientEvents {
+ 
+ 	"mute:changed": EventHandler<{target: number; status: boolean}>;
+ 
++	"detach:changed": EventHandler<{target: number; status: boolean}>;
++
+ 	names: EventHandler<{id: number; users: SharedUser[]}>;
+ 
+ 	network: EventHandler<{network: SharedNetwork}>;
+diff --git a/test/models/chan.ts b/test/models/chan.ts
+index 4e43c72..9afc34b 100644
+--- a/test/models/chan.ts
++++ b/test/models/chan.ts
+@@ -199,6 +199,7 @@ describe("Chan", function () {
+ 			const chan = new Chan();
+ 
+ 			expect(chan.getFilteredClone()).to.be.an("object").that.has.all.keys(
++				"detached",
+ 				"firstUnread",
+ 				"highlight",
+ 				"id",
+diff --git a/test/plugins/inputs/detachTest.ts b/test/plugins/inputs/detachTest.ts
+new file mode 100644
+index 0000000..17cab7f
+--- /dev/null
++++ b/test/plugins/inputs/detachTest.ts
+@@ -0,0 +1,77 @@
++import {expect} from "chai";
++
++import detach from "../../../server/plugins/inputs/detach";
++import Chan from "../../../server/models/chan";
++import Msg from "../../../server/models/msg";
++import Network from "../../../server/models/network";
++import Config from "../../../server/config";
++import {ChanType} from "../../../shared/types/chan";
++
++function setup() {
++	const events: any[] = [];
++	const chan = new Chan({name: "#thelounge", type: ChanType.CHANNEL});
++	chan.id = 2;
++	const query = new Chan({name: "bob", type: ChanType.QUERY});
++	const network = new Network({name: "n", channels: [chan, query]});
++	const client = {
++		idMsg: 1,
++		attachedClients: {},
++		save: () => undefined,
++		emit: (name: string, data: unknown) => events.push([name, data]),
++		messageStorage: [],
++	} as any;
++
++	const run = (cmd: string, ...args: string[]) =>
++		detach.input.call(client, network as any, chan, cmd, args);
++
++	return {chan, query, network, client, events, run};
++}
++
++describe("detach", function () {
++	let wasPublic: boolean;
++
++	beforeAll(function () {
++		wasPublic = Config.values.public;
++		Config.values.public = true;
++	});
++
++	afterAll(function () {
++		Config.values.public = wasPublic;
++	});
++
++	it("detaches and attaches the current channel", function () {
++		const {chan, events, run} = setup();
++		run("detach");
++		expect(chan.detached).to.be.true;
++		run("attach", "#thelounge");
++		expect(chan.detached).to.be.false;
++		expect(events).to.deep.equal([
++			["detach:changed", {target: 2, status: true}],
++			["detach:changed", {target: 2, status: false}],
++		]);
++	});
++
++	it("refuses a private conversation", function () {
++		const {query, run} = setup();
++		run("detach", "bob");
++		expect(query.detached).to.be.false;
++	});
++
++	it("is saved with the network", function () {
++		const {network, run} = setup();
++		const saved = () => network.export().channels[0] as {detached?: boolean};
++		expect(saved().detached).to.be.undefined;
++		run("detach");
++		expect(saved().detached).to.be.true;
++	});
++
++	it("attaches again on a mention, and only then", function () {
++		const {chan, client, run} = setup();
++		run("detach");
++		chan.pushMessage(client, new Msg({text: "just talk"}));
++		chan.pushMessage(client, new Msg({text: "me", highlight: true, self: true}));
++		expect(chan.detached).to.be.true;
++		chan.pushMessage(client, new Msg({text: "you there?", highlight: true}));
++		expect(chan.detached).to.be.false;
++	});
++});
