@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Michele Bologna <530992+mbologna@users.noreply.github.com>
+Date: Tue, 24 Nov 2026 17:01:21 +0100
+Subject: [PATCH] fix(message): drop replayed messages the channel already
+ holds
+
+---
+ server/plugins/irc-events/message.ts        |  19 ++++
+ test/plugins/irc-events/messageDedupTest.ts | 108 ++++++++++++++++++++
+ 2 files changed, 127 insertions(+)
+ create mode 100644 test/plugins/irc-events/messageDedupTest.ts
+
+diff --git a/server/plugins/irc-events/message.ts b/server/plugins/irc-events/message.ts
+index 87629e6..ceb609e 100644
+--- a/server/plugins/irc-events/message.ts
++++ b/server/plugins/irc-events/message.ts
+@@ -30,6 +30,19 @@ type HandleInput = {
+ 	multiline?: boolean;
+ };
+ 
++// Only the newest messages are searched: replays repeat recent history
++function hasRecentMsgid(chan: Chan, msgid: string) {
++	const oldest = Math.max(0, chan.messages.length - 200);
++
++	for (let i = chan.messages.length - 1; i >= oldest; i--) {
++		if (chan.messages[i].msgid === msgid) {
++			return true;
++		}
++	}
++
++	return false;
++}
++
+ function convertForHandle(type: MessageType, data: MessageEventArgs): HandleInput {
+ 	return {
+ 		...data,
+@@ -153,6 +166,12 @@ export default <IrcEventHandler>function (irc, network) {
+ 			from.isBot = true;
+ 		}
+ 
++		// A message the window already holds, replayed by the server (such as a
++		// chathistory batch) or a bouncer, is not shown or notified again
++		if (data.msgid && hasRecentMsgid(chan, data.msgid)) {
++			return;
++		}
++
+ 		// msg is constructed down here because `from` is being copied in the constructor
+ 		const msg = new Msg({
+ 			type: data.type,
+diff --git a/test/plugins/irc-events/messageDedupTest.ts b/test/plugins/irc-events/messageDedupTest.ts
+new file mode 100644
+index 0000000..0adac83
+--- /dev/null
++++ b/test/plugins/irc-events/messageDedupTest.ts
+@@ -0,0 +1,108 @@
++import {expect} from "chai";
++import {EventEmitter} from "events";
++
++import Chan from "../../../server/models/chan";
++import Network from "../../../server/models/network";
++import Config from "../../../server/config";
++import messageEvents from "../../../server/plugins/irc-events/message";
++import {ChanType} from "../../../shared/types/chan";
++
++function setup() {
++	const shown: {chan: number; msg: {text: string}}[] = [];
++	const pushed: any[] = [];
++	let idChan = 1;
++
++	const network = new Network({name: "test", host: "irc.example.com", nick: "me"});
++	network.setNick("me");
++
++	const client = {
++		idMsg: 1,
++		attachedClients: {},
++		mentions: [],
++		manager: {
++			webPush: {
++				push(_client: any, payload: any) {
++					pushed.push(payload);
++				},
++			},
++		},
++		messageStorage: [],
++		createChannel(attr: Partial<Chan>) {
++			const chan = new Chan(attr);
++			chan.id = idChan++;
++			return chan;
++		},
++		find(chanId: number) {
++			const chan = network.channels.find((c) => c.id === chanId);
++			return chan ? {network, chan} : undefined;
++		},
++		emit(event: string, data: any) {
++			if (event === "msg") {
++				shown.push(data);
++			}
++		},
++		save() {},
++	} as any;
++
++	const irc = new EventEmitter() as any;
++	irc.user = {nick: "me"};
++	irc.network = {cap: {isEnabled: () => false}};
++	network.irc = irc;
++
++	messageEvents.call(client, irc, network as any);
++
++	const privmsg = (nick: string, target: string, message: string, msgid?: string) => {
++		irc.emit("privmsg", {
++			nick,
++			ident: "u",
++			hostname: "h",
++			target,
++			message,
++			tags: msgid ? {msgid} : {},
++		});
++	};
++
++	return {network, shown, pushed, privmsg};
++}
++
++describe("message deduplication", function () {
++	const originalPublic = Config.values.public;
++
++	beforeEach(function () {
++		// Windows only keep their messages in private mode
++		Config.values.public = false;
++	});
++
++	afterEach(function () {
++		Config.values.public = originalPublic;
++	});
++
++	it("drops a replayed message the window already holds", function () {
++		const {network, shown, pushed, privmsg} = setup();
++
++		privmsg("alice", "me", "hello", "msg-1");
++		// The server replays the conversation, for example in a chathistory batch
++		privmsg("alice", "me", "hello", "msg-1");
++
++		const query = network.channels.find((c) => c.type === ChanType.QUERY);
++		expect(query?.messages.map((m) => m.text)).to.deep.equal(["hello"]);
++		expect(shown).to.have.lengthOf(1);
++		expect(pushed).to.have.lengthOf(1);
++	});
++
++	it("keeps messages with a different msgid or none", function () {
++		const {shown, privmsg} = setup();
++
++		privmsg("alice", "me", "hello", "msg-1");
++		privmsg("alice", "me", "hello again", "msg-2");
++		privmsg("alice", "me", "no tags");
++		privmsg("alice", "me", "no tags");
++
++		expect(shown.map((m) => m.msg.text)).to.deep.equal([
++			"hello",
++			"hello again",
++			"no tags",
++			"no tags",
++		]);
++	});
++});
