@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: build/source/.node-version
+      - run: npm install --ignore-scripts --no-package-lock && npx mocha --recursive test && npx eslint src test
+        working-directory: build/irc-framework
       - run: yarn --frozen-lockfile --non-interactive
         working-directory: build/source
       - run: NODE_ENV=production yarn build

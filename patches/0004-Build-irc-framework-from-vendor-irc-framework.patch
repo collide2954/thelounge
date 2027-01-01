@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:52:38 +0000
+Subject: [PATCH] Build irc-framework from vendor/irc-framework
+
+---
+ .eslintignore   | 1 +
+ .prettierignore | 1 +
+ package.json    | 2 +-
+ yarn.lock       | 3 +--
+ 4 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/.eslintignore b/.eslintignore
+index f55768f..91e15be 100644
+--- a/.eslintignore
++++ b/.eslintignore
+@@ -3,3 +3,4 @@ coverage/
+ dist/
+ vite.config.mts
+ vitest.config.mts
++vendor/
+diff --git a/.prettierignore b/.prettierignore
+index fa0e4ef..862606d 100644
+--- a/.prettierignore
++++ b/.prettierignore
+@@ -27,3 +27,4 @@ yarn.lock
+ .node-version
+ 
+ *.css
++vendor/
+diff --git a/package.json b/package.json
+index 51a17ad..a55965c 100644
+--- a/package.json
++++ b/package.json
+@@ -63,7 +63,7 @@
+     "file-type": "16.5.4",
+     "filenamify": "4.3.0",
+     "got": "11.8.6",
+-    "irc-framework": "github:kiwiirc/irc-framework#807fa50",
++    "irc-framework": "file:./vendor/irc-framework",
+     "ldapjs": "2.3.3",
+     "linkify-it": "5.0.2",
+     "lodash": "4.18.1",
+diff --git a/yarn.lock b/yarn.lock
+index 67afb3c..644ebd3 100644
+--- a/yarn.lock
++++ b/yarn.lock
+@@ -3271,9 +3271,8 @@ ipaddr.js@1.9.1:
+   resolved "https://registry.yarnpkg.com/ipaddr.js/-/ipaddr.js-1.9.1.tgz#bff38543eeb8984825079ff3a2a8e6cbd46781b3"
+   integrity sha512-0KI/607xoxSToH7GjN1FfSbLoU0+btTicjsQSWQlh/hZykN8KpmMf7uYwPW3R+akZ6R/w18ZlXSHBYXiYUPO3g==
+ 
+-"irc-framework@github:kiwiirc/irc-framework#807fa50":
++"irc-framework@file:./vendor/irc-framework":
+   version "4.14.0"
+-  resolved "https://codeload.github.com/kiwiirc/irc-framework/tar.gz/807fa503ad66f8d6c47505f3a35ffa88e682eaab"
+   dependencies:
+     buffer "^6.0.3"
+     core-js "^3.38.1"

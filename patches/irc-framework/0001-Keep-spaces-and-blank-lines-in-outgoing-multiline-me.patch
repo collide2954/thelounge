@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brett Gilio <194427610+collide2954@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:51:27 +0000
+Subject: [PATCH] Keep spaces and blank lines in outgoing multiline messages
+
+---
+ src/client.js          |  9 +++------
+ src/ircmessage.js      |  2 +-
+ src/linebreak.js       | 35 +++++++++++++++++++++++++++++++++++
+ test/multiline.test.js | 35 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 74 insertions(+), 7 deletions(-)
+
+diff --git a/src/client.js b/src/client.js
+index 096dcc9..2a42c5e 100644
+--- a/src/client.js
++++ b/src/client.js
+@@ -15,7 +15,7 @@ const Connection = require('./connection');
+ const NetworkInfo = require('./networkinfo');
+ const User = require('./user');
+ const Channel = require('./channel');
+-const { lineBreak } = require('./linebreak');
++const { lineBreak, splitKeepingWhitespace } = require('./linebreak');
+ const MessageTags = require('./messagetags');
+ const { encode: encodeUTF8 } = require('isomorphic-textencoder');
+ 
+@@ -583,11 +583,8 @@ module.exports = class IrcClient extends EventEmitter {
+                 continue;
+             }
+ 
+-            const blocks = [...lineBreak(line, {
+-                bytes: maxBytes,
+-                allowBreakingWords: true,
+-                allowBreakingGraphemes: true,
+-            })];
++            // The receiver joins concat frames with nothing between them, so keep every space
++            const blocks = splitKeepingWhitespace(line, maxBytes);
+ 
+             blocks.forEach((block, blockIdx) => {
+                 frames.push({
+diff --git a/src/ircmessage.js b/src/ircmessage.js
+index ffccafe..11abb4c 100644
+--- a/src/ircmessage.js
++++ b/src/ircmessage.js
+@@ -28,7 +28,7 @@ module.exports = class IrcMessage {
+ 
+         if (this.params.length > 0) {
+             this.params.forEach((param, idx) => {
+-                if (idx === this.params.length - 1 && (param.indexOf(' ') > -1 || param[0] === ':')) {
++                if (idx === this.params.length - 1 && (param === '' || param.indexOf(' ') > -1 || param[0] === ':')) {
+                     parts.push(':' + param);
+                 } else {
+                     parts.push(param);
+diff --git a/src/linebreak.js b/src/linebreak.js
+index cea9b50..524e9b3 100644
+--- a/src/linebreak.js
++++ b/src/linebreak.js
+@@ -150,6 +150,40 @@ function * lineBreak(str/* : string */, opts/* : Options */)/* : IterableIterato
+     }
+ }
+ 
++// Splits str into blocks of at most `bytes` bytes that join back to exactly str.
++// A word stays whole where it fits in one block.
++function splitKeepingWhitespace(str/* : string */, bytes/* : number */)/* : string[] */ {
++    const blocks = [];
++    let block = '';
++
++    const push = piece => {
++        if (block && size(block + piece) > bytes) {
++            blocks.push(block);
++            block = '';
++        }
++        block += piece;
++    };
++
++    for (const token of str.match(/\s*\S+\s*|\s+/g) || []) {
++        if (size(token) <= bytes) {
++            push(token);
++            continue;
++        }
++        for (const grapheme of graphemeSplitter.iterateGraphemes(token)) {
++            if (size(grapheme) <= bytes) {
++                push(grapheme);
++            } else {
++                Array.from(grapheme).forEach(push);
++            }
++        }
++    }
++
++    if (block) {
++        blocks.push(block);
++    }
++    return blocks;
++}
++
+ // yields [word, trailingWhitespace] tuples
+ function * wordBreak(str/* : string */)/* : IterableIterator<[string, string]> */ {
+     let word = '';
+@@ -189,5 +223,6 @@ module.exports = {
+     GraphemeTooLargeForLineError,
+     CodepointTooLargeForLineError,
+     lineBreak,
++    splitKeepingWhitespace,
+     wordBreak,
+ };
+diff --git a/test/multiline.test.js b/test/multiline.test.js
+index e922b2e..388549d 100644
+--- a/test/multiline.test.js
++++ b/test/multiline.test.js
+@@ -4,6 +4,7 @@ const chai = require('chai');
+ const sinon = require('sinon');
+ const IrcClient = require('../src/client');
+ const NetworkInfo = require('../src/networkinfo');
++const ircLineParser = require('../src/irclineparser');
+ 
+ const expect = chai.expect;
+ 
+@@ -224,6 +225,40 @@ describe('draft/multiline', function() {
+             }
+         });
+ 
++        function sentText(client) {
++            const writes = client.connection.write.getCalls().map(c => c.args[0]);
++            return writes.filter(w => w.startsWith('@')).map(w => {
++                const msg = ircLineParser(w);
++                return { concat: 'draft/multiline-concat' in msg.tags, text: msg.params[1] };
++            });
++        }
++
++        it('sends a blank line with an empty text parameter', function() {
++            const client = clientWithMultilineCap(4096, 24);
++            client.sayMultiline('#chan', ['one', '', 'two']);
++            expect(client.connection.write.getCall(2).args[0]).to.match(/PRIVMSG #chan :$/);
++        });
++
++        it('keeps the whitespace where it splits a long line', function() {
++            const client = clientWithMultilineCap(4096, 24);
++            client.options.message_max_length = 10;
++            const line = '  alpha beta   gamma delta epsilonzetaetatheta  ';
++            client.sayMultiline('#chan', [line]);
++            const frames = sentText(client);
++            expect(frames.map(f => f.text).join('')).to.equal(line);
++            expect(frames.map(f => f.concat)).to.deep.equal(frames.map((f, i) => i > 0));
++            frames.forEach(f => expect(Buffer.byteLength(f.text)).to.be.at.most(10));
++        });
++
++        it('does not split inside a grapheme', function() {
++            const client = clientWithMultilineCap(4096, 24);
++            client.options.message_max_length = 10;
++            const line = 'abcdefgh👍🏽 ij';
++            client.sayMultiline('#chan', [line]);
++            const frames = sentText(client);
++            expect(frames.map(f => f.text)).to.deep.equal(['abcdefgh', '👍🏽 ', 'ij']);
++        });
++
+         it('throws when the combined byte count exceeds max-bytes', function() {
+             const client = clientWithMultilineCap(10);
+             expect(() => client.sayMultiline('#c', ['this is way too long'])).to.throw(/max-bytes/);
