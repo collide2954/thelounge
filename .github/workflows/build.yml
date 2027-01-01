@@ -1,0 +1,27 @@
+name: Patches
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [patches]
+  pull_request:
+    branches: [patches]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./source.sh
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: build/source/.node-version
+      - run: yarn --frozen-lockfile --non-interactive
+        working-directory: build/source
+      - run: NODE_ENV=production yarn build
+        working-directory: build/source
+      - run: yarn test
+        working-directory: build/source
+      - run: docker build -t thelounge .

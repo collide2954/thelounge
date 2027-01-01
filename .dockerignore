@@ -1,0 +1,5 @@
+*
+!build/source
+!fly
+build/source/.git
+build/source/node_modules
